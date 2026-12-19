@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <thread>
@@ -202,8 +203,9 @@ int TextMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
                          : selected ? UIElement::MENU_SEL_BG
                                     : UIElement::MENU_BG);
 
-    int bar_height = padding + char_height_ + padding;
-    draw_funcs_.DrawHighlightBar(padding + x, y + offset, screen_width - (padding + x) * 2, bar_height);
+    int bar_height = 2 * padding + draw_funcs_.MenuCharHeight();
+    draw_funcs_.DrawGroupedBar(padding + x, y + offset, screen_width - (padding + x) * 2,
+                               bar_height, i == MenuStart(), i + 1 == MenuEnd());
 
     draw_funcs_.SetColor(selected ? UIElement::MENU_SEL_FG : UIElement::MENU);
     offset += draw_funcs_.DrawTextLine(padding * 2 + x, y + offset, TextItem(i), false /* bold */);
@@ -515,6 +517,34 @@ int ScreenRecoveryUI::GetProgressBaseline() const {
 
 // Clear the screen and draw the currently selected background icon (if any).
 // Should only be called with updateMutex locked.
+namespace {
+
+void DrawGroupedCard(int x, int y, int w, int h, int top_r, int bot_r) {
+  if (w <= 0 || h <= 0) return;
+  int max_r = std::min(w, h) / 2;
+  int tr = std::min(top_r, max_r);
+  int br = std::min(bot_r, max_r);
+  for (int dy = 0; dy < h; ++dy) {
+    int inset = 0;
+    if (tr > 0 && dy < tr) {
+      int cy = tr - dy;
+      inset = tr - static_cast<int>(std::sqrt(std::max(0, tr * tr - cy * cy)));
+    } else if (br > 0 && dy >= h - br) {
+      int cy = dy - (h - br) + 1;
+      inset = br - static_cast<int>(std::sqrt(std::max(0, br * br - cy * cy)));
+    }
+    if (x + inset < x + w - inset) {
+      gr_fill(x + inset, y + dy, x + w - inset, y + dy + 1);
+    }
+  }
+}
+
+void DrawRoundedPill(int x, int y, int w, int h, int radius) {
+  DrawGroupedCard(x, y, w, h, radius, radius);
+}
+
+}  // namespace
+
 void ScreenRecoveryUI::draw_background_locked() {
   pagesIdentical = false;
   gr_color(0, 0, 0, 255);
@@ -564,99 +594,97 @@ void ScreenRecoveryUI::draw_foreground_locked() {
 
   if (progressBarType != EMPTY) {
     int width = gr_get_width(progress_bar_empty_.get());
-    int height = gr_get_height(progress_bar_empty_.get());
+    int height = std::max<int>(PixelsFromDp(6), gr_get_height(progress_bar_empty_.get()));
+    int radius = height / 2;
 
     int progress_x = (ScreenWidth() - width) / 2;
     int progress_y = GetProgressBaseline();
 
-    // Erase behind the progress bar (in case this was a progress-only update)
+    // Erase behind the progress bar.
     gr_color(0, 0, 0, 255);
-    DrawFill(progress_x, progress_y, width, height);
+    gr_fill(progress_x, progress_y, progress_x + width, progress_y + height);
+
+    // Draw rounded track.
+    gr_color(0x28, 0x2c, 0x34, 255);
+    DrawRoundedPill(progress_x, progress_y, width, height, radius);
 
     if (progressBarType == DETERMINATE) {
       float p = progressScopeStart + progress * progressScopeSize;
       int pos = static_cast<int>(p * width);
-
-      if (rtl_locale_) {
-        // Fill the progress bar from right to left.
-        if (pos > 0) {
-          DrawSurface(progress_bar_fill_.get(), width - pos, 0, pos, height,
-                      progress_x + width - pos, progress_y);
+      if (pos > 0) {
+        if (fastbootd_logo_enabled_) {
+          gr_color(0xfd, 0xd8, 0x35, 255);
+        } else {
+          gr_color(0xa8, 0xc7, 0xfa, 255);
         }
-        if (pos < width - 1) {
-          DrawSurface(progress_bar_empty_.get(), 0, 0, width - pos, height, progress_x, progress_y);
-        }
-      } else {
-        // Fill the progress bar from left to right.
-        if (pos > 0) {
-          DrawSurface(progress_bar_fill_.get(), 0, 0, pos, height, progress_x, progress_y);
-        }
-        if (pos < width - 1) {
-          DrawSurface(progress_bar_empty_.get(), pos, 0, width - pos, height, progress_x + pos,
-                      progress_y);
-        }
+        int fill_x = rtl_locale_ ? (progress_x + width - pos) : progress_x;
+        DrawRoundedPill(fill_x, progress_y, pos, height, radius);
       }
     }
   }
 }
 
-/* recovery dark:  #7C4DFF
-   recovery light: #F890FF
-   fastbootd dark: #E65100
-   fastboot light: #FDD835 */
+/* Material 3 AMOLED recovery palette:
+   background: #000000, card: #16181E, accent: #A8C7FA (Google Blue), sel: #243247
+   fastbootd accent: #FDD835 */
 void ScreenRecoveryUI::SetColor(UIElement e) const {
   switch (e) {
     case UIElement::BATTERY_LOW:
       if (fastbootd_logo_enabled_)
         gr_color(0xfd, 0x35, 0x35, 255);
       else
-        gr_color(0xc7, 0x15, 0x85, 255);
+        gr_color(0xf2, 0xb8, 0xb5, 255);
       break;
     case UIElement::INFO:
       if (fastbootd_logo_enabled_)
         gr_color(0xfd, 0xd8, 0x35, 255);
       else
-        gr_color(0xf8, 0x90, 0xff, 255);
+        gr_color(0xa8, 0xc7, 0xfa, 255);
       break;
     case UIElement::HEADER:
       if (fastbootd_logo_enabled_)
-        gr_color(0xfd, 0xd8,0x35, 255);
+        gr_color(0xfd, 0xd8, 0x35, 255);
       else
-        gr_color(0xf8, 0x90, 0xff, 255);
+        gr_color(0xa8, 0xc7, 0xfa, 255);
       break;
     case UIElement::MENU:
-      gr_color(0xd8, 0xd8, 0xd8, 255);
+      gr_color(0xe3, 0xe3, 0xe3, 255);
       break;
     case UIElement::MENU_BG:
       if (fastbootd_logo_enabled_)
-        gr_color(0xe6 * 0.20, 0x51 * 0.20, 0x00 * 0.20, 255);
+        gr_color(0x1e, 0x16, 0x0e, 255);
       else
-        gr_color(0x7c * 0.20, 0x4d * 0.20, 0xff * 0.20, 255);
+        gr_color(0x16, 0x18, 0x1e, 255);
       break;
     case UIElement::MENU_SEL_BG:
+      if (fastbootd_logo_enabled_)
+        gr_color(0xe6, 0x51, 0x00, 255);
+      else
+        gr_color(0x24, 0x32, 0x47, 255);
+      break;
     case UIElement::SCROLLBAR:
       if (fastbootd_logo_enabled_)
         gr_color(0xe6, 0x51, 0x00, 255);
       else
-        gr_color(0x7c, 0x4d, 0xff, 255);
+        gr_color(0x5f, 0x63, 0x68, 255);
       break;
     case UIElement::MENU_SEL_BG_ACTIVE:
-      gr_color(0, 156, 100, 255);
+      gr_color(0x26, 0x4d, 0x33, 255);
       break;
     case UIElement::MENU_SEL_FG:
       if (fastbootd_logo_enabled_)
         gr_color(0, 0, 0, 255);
       else
-        gr_color(0xd8, 0xd8, 0xd8, 255);
+        gr_color(0xd3, 0xe3, 0xfd, 255);
       break;
     case UIElement::LOG:
-      gr_color(196, 196, 196, 255);
+      gr_color(0x9a, 0xa0, 0xa6, 255);
       break;
     case UIElement::TEXT_FILL:
-      gr_color(0, 0, 0, 160);
+      gr_color(0, 0, 0, 200);
       break;
     default:
-      gr_color(255, 255, 255, 255);
+      gr_color(0xe3, 0xe3, 0xe3, 255);
       break;
   }
 }
@@ -756,20 +784,28 @@ void ScreenRecoveryUI::DrawSurface(const GRSurface* surface, int sx, int sy, int
   gr_blit(surface, sx, sy, w, h, dx, dy);
 }
 
-int ScreenRecoveryUI::DrawHorizontalRule(int y) const {
-  gr_fill(0, y + 4, ScreenWidth(), y + 6);
+int ScreenRecoveryUI::DrawHorizontalRule(int /* y */) const {
   return 8;
 }
 
 void ScreenRecoveryUI::DrawHighlightBar(int x, int y, int width, int height) const {
   if (y + height > ScreenHeight())
     height = ScreenHeight() - y;
-  gr_fill(x, y, x + width, y + height);
+  DrawRoundedPill(x, y, width, height, PixelsFromDp(14));
+}
+
+void ScreenRecoveryUI::DrawGroupedBar(int x, int y, int width, int height, bool is_first,
+                                      bool is_last) const {
+  if (y + height > ScreenHeight())
+    height = ScreenHeight() - y;
+  int top_r = is_first ? PixelsFromDp(18) : PixelsFromDp(4);
+  int bot_r = is_last ? PixelsFromDp(18) : PixelsFromDp(4);
+  DrawGroupedCard(x, y, width, height, top_r, bot_r);
 }
 
 void ScreenRecoveryUI::DrawScrollBar(int y, int height) const {
-  int x = ScreenWidth() - margin_width_;
-  int width = 8;
+  int x = ScreenWidth() - margin_width_ - 4;
+  int width = 6;
   gr_fill(x - width, y, x, y + height);
 }
 
@@ -861,7 +897,8 @@ void ScreenRecoveryUI::draw_screen_locked() {
 // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
 void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
     const std::vector<std::string>& help_message) {
-  int y = margin_height_;
+  int top_bar_h = menu_char_height_ + PixelsFromDp(20);
+  int y = margin_height_ + top_bar_h;
 
   if (menu_) {
     auto& logo = fastbootd_logo_enabled_ ? fastbootd_logo_ : arfox_logo_;
@@ -882,8 +919,21 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
 
     int x = margin_width_ + kMenuIndent;
     if (!title_lines_.empty()) {
-      SetColor(UIElement::INFO);
-      y += DrawTextLines(x, y, title_lines_);
+      int card_x = x + MenuItemPadding();
+      int card_w = ScreenWidth() - 2 * card_x;
+      int inner_pad = PixelsFromDp(12);
+      int text_x = card_x + MenuItemPadding();
+      int line_step = menu_char_height_ + PixelsFromDp(4);
+      int card_h = static_cast<int>(title_lines_.size()) * line_step + 2 * inner_pad;
+      gr_color(0x12, 0x14, 0x1a, 255);
+      DrawRoundedPill(card_x, y, std::max(0, card_w), card_h, PixelsFromDp(14));
+      int ty = y + inner_pad;
+      for (size_t i = 0; i < title_lines_.size(); ++i) {
+        SetColor(i == 0 ? UIElement::INFO : UIElement::LOG);
+        gr_text(gr_menu_font(), text_x, ty, title_lines_[i].c_str(), i == 0);
+        ty += line_step;
+      }
+      y += card_h + PixelsFromDp(6);
     }
     y += menu_->DrawHeader(x, y);
     menu_start_y_ = y + 12; // Skip horizontal rule and some margin
@@ -912,58 +962,52 @@ void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
 
 // Draws the battery capacity on the screen. Should only be called with updateMutex locked.
 void ScreenRecoveryUI::draw_battery_capacity_locked() {
-  int x;
-  int y = margin_height_ + gr_get_height(arfox_logo_.get());
-  int icon_x, icon_y, icon_h, icon_w;
+  int y = margin_height_ + PixelsFromDp(10);
+  int side_pad = margin_width_ + PixelsFromDp(24);
 
-  if (is_battery_less) return;
-
-  // Battery status
-  std::string batt_capacity = std::to_string(batt_capacity_) + '%';
-
-  if (charging_)
-    batt_capacity.push_back('+');
-  else if (batt_capacity.back() == '+')
-    batt_capacity.pop_back();
-
-  if (menu_) {
-    // Battery icon
-    x = (ScreenWidth() - margin_width_ * 2 - kMenuIndent) - char_width_;
-
-    SetColor(UIElement::INFO);
-
-    // Top
-    icon_x = x + char_width_ / 3;
-    icon_y = y;
-    icon_w = char_width_ / 3;
-    icon_h = char_height_ / 12;
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h);
-
-    // Main rect
-    icon_x = x;
-    icon_y = y + icon_h;
-    icon_w = char_width_;
-    icon_h = char_height_ - (char_height_ / 12);
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h);
-
-    // Capacity
-    if (batt_capacity_ <= 15) SetColor(UIElement::BATTERY_LOW);
-    icon_x = x + char_width_ / 6;
-    icon_y = y + char_height_ / 12;
-    icon_w = char_width_ - (2 * char_width_ / 6);
-    icon_h = char_height_ - (3 * char_height_ / 12);
-    int cap_h = icon_h * batt_capacity_ / 100;
-    gr_fill(icon_x, icon_y + icon_h - cap_h, icon_x + icon_w, icon_y + icon_h);
-    gr_color(0, 0, 0, 255);
-    gr_fill(icon_x, icon_y, icon_x + icon_w, icon_y + icon_h - cap_h);
-
-    x -= char_width_;  // Separator
-
-    // Battery text
-    SetColor(UIElement::INFO);
-    x -= batt_capacity.size() * char_width_;
-    DrawTextLine(x, icon_y, batt_capacity.c_str(), false);
+  // Left: system-style clock (HH:MM)
+  time_t now_t = time(nullptr);
+  struct tm tm_now;
+  if (localtime_r(&now_t, &tm_now) != nullptr) {
+    char time_buf[16];
+    strftime(time_buf, sizeof(time_buf), "%H:%M", &tm_now);
+    gr_color(0xe3, 0xe3, 0xe3, 255);
+    gr_text(gr_menu_font(), side_pad, y, time_buf, true);
   }
+
+  if (is_battery_less || !menu_) return;
+
+  // Right: clean horizontal battery pill + percentage
+  std::string batt_text = std::to_string(batt_capacity_) + '%';
+  if (charging_) batt_text.push_back('+');
+
+  int tip_w = PixelsFromDp(2);
+  int batt_w = PixelsFromDp(24);
+  int batt_h = PixelsFromDp(12);
+  int batt_x = ScreenWidth() - side_pad - tip_w - batt_w;
+  int batt_y = y + (menu_char_height_ - batt_h) / 2;
+
+  // Battery tip + track
+  gr_color(0x4a, 0x4e, 0x57, 255);
+  DrawRoundedPill(batt_x, batt_y, batt_w, batt_h, PixelsFromDp(3));
+  gr_fill(batt_x + batt_w + 1, batt_y + batt_h / 3, batt_x + batt_w + 1 + tip_w,
+          batt_y + (2 * batt_h) / 3);
+
+  // Fill level
+  int cap_w = std::max(PixelsFromDp(2), (batt_w * std::clamp(batt_capacity_, 0, 100)) / 100);
+  if (batt_capacity_ <= 15) {
+    gr_color(0xf2, 0xb8, 0xb5, 255);
+  } else if (charging_) {
+    gr_color(0x81, 0xc9, 0x95, 255);
+  } else {
+    gr_color(0xe3, 0xe3, 0xe3, 255);
+  }
+  DrawRoundedPill(batt_x, batt_y, cap_w, batt_h, PixelsFromDp(3));
+
+  // Percentage text to the left of the battery pill
+  int text_w = gr_measure(gr_menu_font(), batt_text.c_str());
+  gr_color(0xe3, 0xe3, 0xe3, 255);
+  gr_text(gr_menu_font(), batt_x - PixelsFromDp(8) - text_w, y, batt_text.c_str(), false);
 }
 
 // Redraw everything on the screen and flip the screen (make it visible).

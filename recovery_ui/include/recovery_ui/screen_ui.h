@@ -55,6 +55,10 @@ class DrawInterface {
 
   // Draws a highlight bar at (x, y) - (x + width, y + height).
   virtual void DrawHighlightBar(int x, int y, int width, int height) const = 0;
+  virtual void DrawGroupedBar(int x, int y, int width, int height, bool /* is_first */,
+                              bool /* is_last */) const {
+    DrawHighlightBar(x, y, width, height);
+  }
 
   // Draws a horizontal rule at Y. Returns the offset it should be moving along Y-axis.
   virtual int DrawHorizontalRule(int y) const = 0;
@@ -247,6 +251,10 @@ class MenuDrawFunctions : public DrawInterface {
   }
   void DrawHighlightBar(int x, int y, int width, int height) const override {
     wrappee_.DrawHighlightBar(x, y, width, height);
+  }
+  void DrawGroupedBar(int x, int y, int width, int height, bool is_first,
+                      bool is_last) const override {
+    wrappee_.DrawGroupedBar(x, y, width, height, is_first, is_last);
   };
   void DrawScrollBar(int y, int height) const override {
     wrappee_.DrawScrollBar(y, height);
@@ -351,7 +359,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   }
 
   int MenuItemSpacing() const override {
-    return 8;
+    return 4;
   }
 
  protected:
@@ -440,6 +448,8 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // Implementation of the draw functions in DrawInterface.
   void SetColor(UIElement e) const override;
   void DrawHighlightBar(int x, int y, int width, int height) const override;
+  void DrawGroupedBar(int x, int y, int width, int height, bool is_first,
+                      bool is_last) const override;
   void DrawScrollBar(int y, int height) const override;
   int DrawHorizontalRule(int y) const override;
   void DrawSurface(const GRSurface* surface, int sx, int sy, int w, int h, int dx,
