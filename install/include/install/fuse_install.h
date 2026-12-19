@@ -31,6 +31,7 @@ std::string BrowseDirectory(const std::string& path, Device* device, RecoveryUI*
 // Starts FUSE with the package from |path| as the data source. And installs the package from
 // |FUSE_SIDELOAD_HOST_PATHNAME|. The |path| can point to the location of a package zip file or a
 // block map file with the prefix '@'; e.g. /sdcard/package.zip, @/cache/recovery/block.map.
-InstallResult InstallWithFuseFromPath(std::string_view path, Device* device);
+InstallResult InstallWithFuseFromPath(std::string_view path, Device* device,
+                                      bool skip_verification = false);
 
 InstallResult ApplyFromStorage(Device* device, VolumeInfo& vi);

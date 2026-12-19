@@ -52,7 +52,7 @@ enum class OtaType {
 // command asks to wipe the cache.
 InstallResult InstallPackage(Package* package, const std::string_view package_id,
                              bool should_wipe_cache, int retry_count,
-                             Device* ui);
+                             Device* ui, bool skip_verification = false);
 
 // Verifies the package by ota keys. Returns true if the package is verified successfully,
 // otherwise returns false.

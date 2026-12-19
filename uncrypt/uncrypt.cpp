@@ -548,6 +548,14 @@ static bool uncrypt_wrapper(const char* input_path, const char* map_file, const 
         PLOG(WARNING) << "failed to write to " << UNCRYPT_STATUS;
     }
 
+    std::string block_map;
+    if (android::base::ReadFileToString(map_file, &block_map)) {
+        mkdir("/metadata/ota", 0750);
+        if (!android::base::WriteStringToFile(block_map, "/metadata/ota/block.map")) {
+            PLOG(WARNING) << "failed to mirror block map to /metadata/ota/block.map";
+        }
+    }
+
     write_status_to_socket(100, socket);
 
     return true;

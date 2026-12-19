@@ -761,6 +761,7 @@ static void log_failure_code(ErrorCode code, const std::string& update_package) 
 Device::BuiltinAction start_recovery(Device* device, const std::vector<std::string>& args) {
   static constexpr struct option OPTIONS[] = {
     { "fastboot", no_argument, nullptr, 0 },
+    { "install_text", required_argument, nullptr, 0 },
     { "install_with_fuse", no_argument, nullptr, 0 },
     { "just_exit", no_argument, nullptr, 'x' },
     { "locale", required_argument, nullptr, 0 },
@@ -773,6 +774,7 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
     { "shutdown_after", no_argument, nullptr, 0 },
     { "sideload", no_argument, nullptr, 0 },
     { "sideload_auto_reboot", no_argument, nullptr, 0 },
+    { "skip_verification", no_argument, nullptr, 0 },
     { "update_package", required_argument, nullptr, 0 },
     { "wipe_ab", no_argument, nullptr, 0 },
     { "wipe_cache", no_argument, nullptr, 0 },
@@ -798,6 +800,8 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
   bool shutdown_after = false;
   int retry_count = 0;
   bool security_update = false;
+  bool skip_verification = false;
+  std::string install_text;
   std::string locale;
 
   auto args_to_parse = StringVectorToNullTerminatedArray(args);
@@ -819,7 +823,9 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
         break;
       case 0: {
         std::string option = OPTIONS[option_index].name;
-        if (option == "install_with_fuse") {
+        if (option == "install_text") {
+          install_text = optarg;
+        } else if (option == "install_with_fuse") {
           install_with_fuse = true;
         } else if (option == "locale" || option == "fastboot" || option == "reason") {
           // Handled in recovery_main.cpp
@@ -838,6 +844,8 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
           sideload_auto_reboot = true;
         } else if (option == "shutdown_after") {
           shutdown_after = true;
+        } else if (option == "skip_verification") {
+          skip_verification = true;
         } else if (option == "update_package") {
           update_package = optarg;
         } else if (option == "wipe_ab") {
@@ -921,6 +929,9 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
   Device::BuiltinAction next_action = shutdown_after ? Device::SHUTDOWN : Device::REBOOT;
 
   if (update_package != nullptr) {
+    if (!install_text.empty()) {
+      ui->SetInstallText(install_text);
+    }
     // It's not entirely true that we will modify the flash. But we want
     // to log the update attempt since update_package is non-NULL.
     save_current_log = true;
@@ -947,22 +958,25 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
       if (!SetupPackageMount(update_package, &should_use_fuse)) {
         LOG(INFO) << "Failed to set up the package access, skipping installation";
         status = INSTALL_ERROR;
-      } else if (install_with_fuse || should_use_fuse) {
+      } else if (install_with_fuse || should_use_fuse || skip_verification) {
         LOG(INFO) << "Installing package " << update_package << " with fuse";
-        status = InstallWithFuseFromPath(update_package, device);
+        status = InstallWithFuseFromPath(update_package, device, skip_verification);
       } else if (auto memory_package = Package::CreateMemoryPackage(
                      update_package,
                      std::bind(&RecoveryUI::SetProgress, ui, std::placeholders::_1));
                  memory_package != nullptr) {
         status = InstallPackage(memory_package.get(), update_package, should_wipe_cache,
-                                retry_count, device);
+                                retry_count, device, skip_verification);
       } else {
         // We may fail to memory map the package on 32 bit builds for packages with 2GiB+ size.
         // In such cases, we will try to install the package with fuse. This is not the default
         // installation method because it introduces a layer of indirection from the kernel space.
         LOG(WARNING) << "Failed to memory map package " << update_package
                      << "; falling back to install with fuse";
-        status = InstallWithFuseFromPath(update_package, device);
+        status = InstallWithFuseFromPath(update_package, device, skip_verification);
+      }
+      if (status == INSTALL_SUCCESS && strcmp(update_package, "@/metadata/ota/block.map") == 0) {
+        unlink("/metadata/ota/block.map");
       }
       if (status != INSTALL_SUCCESS) {
         ui->Print("Installation aborted.\n");
@@ -986,6 +1000,12 @@ Device::BuiltinAction start_recovery(Device* device, const std::vector<std::stri
         if (IsRoDebuggable()) {
           ui->ShowText(true);
         }
+      }
+    }
+    if (status == INSTALL_SUCCESS && should_wipe_data) {
+      CHECK(device->GetReason().has_value());
+      if (!WipeData(device, should_keep_memtag_mode, data_fstype)) {
+        status = INSTALL_ERROR;
       }
     }
   } else if (should_wipe_data) {
