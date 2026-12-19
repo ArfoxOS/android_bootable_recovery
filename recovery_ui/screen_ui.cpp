@@ -435,6 +435,9 @@ ScreenRecoveryUI::~ScreenRecoveryUI() {
 }
 
 const GRSurface* ScreenRecoveryUI::GetCurrentFrame() const {
+  if (current_icon_ == INSTALLING_UPDATE && arfox_logo_) {
+    return arfox_logo_.get();
+  }
   if (current_icon_ == INSTALLING_UPDATE || current_icon_ == ERASING) {
     return intro_done_ ? loop_frames_[current_frame_].get() : intro_frames_[current_frame_].get();
   }
@@ -485,18 +488,26 @@ static constexpr int kLayouts[LAYOUT_MAX][DIMENSION_MAX] = {
 };
 
 int ScreenRecoveryUI::GetAnimationBaseline() const {
-  return GetTextBaseline() - PixelsFromDp(kLayouts[layout_][ICON]) -
-         gr_get_height(loop_frames_[0].get());
+  const auto* frame =
+      (current_icon_ == INSTALLING_UPDATE && arfox_logo_) ? arfox_logo_.get() : loop_frames_[0].get();
+  return GetTextBaseline() - PixelsFromDp(kLayouts[layout_][ICON]) - gr_get_height(frame);
 }
 
 int ScreenRecoveryUI::GetTextBaseline() const {
-  return GetProgressBaseline() - PixelsFromDp(kLayouts[layout_][TEXT]) -
-         gr_get_height(installing_text_.get());
+  int text_height = (current_icon_ == INSTALLING_UPDATE && !install_text_.empty())
+                        ? gr_sys_font()->char_height
+                        : gr_get_height(installing_text_.get());
+  return GetProgressBaseline() - PixelsFromDp(kLayouts[layout_][TEXT]) - text_height;
 }
 
 int ScreenRecoveryUI::GetProgressBaseline() const {
-  int elements_sum = gr_get_height(loop_frames_[0].get()) + PixelsFromDp(kLayouts[layout_][ICON]) +
-                     gr_get_height(installing_text_.get()) + PixelsFromDp(kLayouts[layout_][TEXT]) +
+  const auto* frame =
+      (current_icon_ == INSTALLING_UPDATE && arfox_logo_) ? arfox_logo_.get() : loop_frames_[0].get();
+  int text_height = (current_icon_ == INSTALLING_UPDATE && !install_text_.empty())
+                        ? gr_sys_font()->char_height
+                        : gr_get_height(installing_text_.get());
+  int elements_sum = gr_get_height(frame) + PixelsFromDp(kLayouts[layout_][ICON]) +
+                     text_height + PixelsFromDp(kLayouts[layout_][TEXT]) +
                      gr_get_height(progress_bar_fill_.get());
   int bottom_gap = (ScreenHeight() - elements_sum) / 2;
   return ScreenHeight() - bottom_gap - gr_get_height(progress_bar_fill_.get());
@@ -521,11 +532,19 @@ void ScreenRecoveryUI::draw_background_locked() {
       }
     }
 
-    const auto& text_surface = GetCurrentText();
-    int text_x = (ScreenWidth() - gr_get_width(text_surface)) / 2;
-    int text_y = GetTextBaseline();
-    gr_color(255, 255, 255, 255);
-    DrawTextIcon(text_x, text_y, text_surface);
+    if (current_icon_ == INSTALLING_UPDATE && !install_text_.empty()) {
+      int text_w = gr_measure(gr_sys_font(), install_text_.c_str());
+      int text_x = (ScreenWidth() - text_w) / 2;
+      int text_y = GetTextBaseline();
+      gr_color(255, 255, 255, 255);
+      gr_text(gr_sys_font(), text_x, text_y, install_text_.c_str(), false);
+    } else {
+      const auto& text_surface = GetCurrentText();
+      int text_x = (ScreenWidth() - gr_get_width(text_surface)) / 2;
+      int text_y = GetTextBaseline();
+      gr_color(255, 255, 255, 255);
+      DrawTextIcon(text_x, text_y, text_surface);
+    }
   }
 }
 
@@ -1283,6 +1302,11 @@ void ScreenRecoveryUI::SetBackground(Icon icon) {
 
   current_icon_ = icon;
   update_screen_locked();
+}
+
+void ScreenRecoveryUI::SetInstallText(const std::string& text) {
+  std::lock_guard<std::mutex> lg(updateMutex);
+  install_text_ = text;
 }
 
 void ScreenRecoveryUI::SetProgressType(ProgressType type) {

@@ -166,6 +166,7 @@ class RecoveryUI {
   // Sets the overall recovery state ("background image").
   virtual void SetBackground(Icon icon) = 0;
   virtual void SetSystemUpdateText(bool security_update) = 0;
+  virtual void SetInstallText(const std::string& /* text */) {}
 
   // --- progress indicator ---
   virtual void SetProgressType(ProgressType determinate) = 0;

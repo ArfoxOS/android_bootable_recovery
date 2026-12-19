@@ -300,6 +300,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
   // overall recovery state ("background image")
   void SetBackground(Icon icon) override;
   void SetSystemUpdateText(bool security_update) override;
+  void SetInstallText(const std::string& text) override;
 
   // progress indicator
   void SetProgressType(ProgressType type) override;
@@ -478,6 +479,7 @@ class ScreenRecoveryUI : public RecoveryUI, public DrawInterface {
 
   std::unique_ptr<GRSurface> arfox_logo_;
   std::unique_ptr<GRSurface> back_icon_;
+  std::string install_text_;
   std::unique_ptr<GRSurface> back_icon_sel_;
   std::unique_ptr<GRSurface> fastbootd_logo_;
 
