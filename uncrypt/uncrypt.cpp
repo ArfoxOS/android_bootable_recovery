@@ -135,10 +135,24 @@ static constexpr int FIBMAP_RETRY_LIMIT = 3;
 // UNCRYPT service still needs files on /cache partition (UNCRYPT_PATH_FILE
 // and CACHE_BLOCK_MAP). It will be working (and needed) only for non-A/B
 // devices, on which /cache partitions always exist.
+static const std::string CACHE_RECOVERY_DIR = "/cache/recovery";
 static const std::string CACHE_BLOCK_MAP = "/cache/recovery/block.map";
-static const std::string UNCRYPT_PATH_FILE = "/cache/recovery/uncrypt_file";
-static const std::string UNCRYPT_STATUS = "/cache/recovery/uncrypt_status";
+static const std::string CACHE_UNCRYPT_PATH_FILE = "/cache/recovery/uncrypt_file";
+static const std::string CACHE_UNCRYPT_STATUS = "/cache/recovery/uncrypt_status";
+static const std::string METADATA_OTA_DIR = "/metadata/ota";
+static const std::string METADATA_BLOCK_MAP = "/metadata/ota/block.map";
+static const std::string METADATA_UNCRYPT_PATH_FILE = "/metadata/ota/uncrypt_file";
+static const std::string METADATA_UNCRYPT_STATUS = "/metadata/ota/uncrypt_status";
 static const std::string UNCRYPT_SOCKET = "uncrypt";
+
+static bool HasDir(const std::string& path) {
+    struct stat sb;
+    return stat(path.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+static const std::string& GetUncryptStatusPath() {
+    return HasDir(METADATA_OTA_DIR) ? METADATA_UNCRYPT_STATUS : CACHE_UNCRYPT_STATUS;
+}
 
 static Fstab fstab;
 
@@ -505,9 +519,10 @@ static int Uncrypt(const std::string& input_path, const std::string& map_file, i
 }
 
 static void log_uncrypt_error_code(UncryptErrorCode error_code) {
+    const std::string& status_path = GetUncryptStatusPath();
     if (!android::base::WriteStringToFile(android::base::StringPrintf(
-            "uncrypt_error: %d\n", error_code), UNCRYPT_STATUS)) {
-        PLOG(WARNING) << "failed to write to " << UNCRYPT_STATUS;
+            "uncrypt_error: %d\n", error_code), status_path)) {
+        PLOG(WARNING) << "failed to write to " << status_path;
     }
 }
 
@@ -517,7 +532,11 @@ static bool uncrypt_wrapper(const char* input_path, const char* map_file, const 
 
     std::string package;
     if (input_path == nullptr) {
-      if (!FindUncryptPackage(UNCRYPT_PATH_FILE, &package)) {
+      const std::string& path_file =
+          (access(METADATA_UNCRYPT_PATH_FILE.c_str(), R_OK) == 0)
+              ? METADATA_UNCRYPT_PATH_FILE
+              : CACHE_UNCRYPT_PATH_FILE;
+      if (!FindUncryptPackage(path_file, &package)) {
         write_status_to_socket(-1, socket);
         // Overwrite the error message.
         log_uncrypt_error_code(kUncryptPackageMissingError);
@@ -532,27 +551,35 @@ static bool uncrypt_wrapper(const char* input_path, const char* map_file, const 
     std::chrono::duration<double> duration = std::chrono::system_clock::now() - start;
     int count = static_cast<int>(duration.count());
 
+    const std::string& status_path = GetUncryptStatusPath();
     std::string uncrypt_message = android::base::StringPrintf("uncrypt_time: %d\n", count);
     if (status != 0) {
         // Log the time cost and error code if uncrypt fails.
         uncrypt_message += android::base::StringPrintf("uncrypt_error: %d\n", status);
-        if (!android::base::WriteStringToFile(uncrypt_message, UNCRYPT_STATUS)) {
-            PLOG(WARNING) << "failed to write to " << UNCRYPT_STATUS;
+        if (!android::base::WriteStringToFile(uncrypt_message, status_path)) {
+            PLOG(WARNING) << "failed to write to " << status_path;
         }
 
         write_status_to_socket(-1, socket);
         return false;
     }
 
-    if (!android::base::WriteStringToFile(uncrypt_message, UNCRYPT_STATUS)) {
-        PLOG(WARNING) << "failed to write to " << UNCRYPT_STATUS;
+    if (!android::base::WriteStringToFile(uncrypt_message, status_path)) {
+        PLOG(WARNING) << "failed to write to " << status_path;
     }
 
     std::string block_map;
     if (android::base::ReadFileToString(map_file, &block_map)) {
-        mkdir("/metadata/ota", 0750);
-        if (!android::base::WriteStringToFile(block_map, "/metadata/ota/block.map")) {
-            PLOG(WARNING) << "failed to mirror block map to /metadata/ota/block.map";
+        if (strcmp(map_file, METADATA_BLOCK_MAP.c_str()) == 0) {
+            if (HasDir(CACHE_RECOVERY_DIR) &&
+                !android::base::WriteStringToFile(block_map, CACHE_BLOCK_MAP)) {
+                PLOG(WARNING) << "failed to mirror block map to " << CACHE_BLOCK_MAP;
+            }
+        } else {
+            mkdir(METADATA_OTA_DIR.c_str(), 0750);
+            if (!android::base::WriteStringToFile(block_map, METADATA_BLOCK_MAP)) {
+                PLOG(WARNING) << "failed to mirror block map to " << METADATA_BLOCK_MAP;
+            }
         }
     }
 
@@ -629,7 +656,8 @@ static void usage(const char* exename) {
 int main(int argc, char** argv) {
     enum { UNCRYPT, SETUP_BCB, CLEAR_BCB, UNCRYPT_DEBUG } action;
     const char* input_path = nullptr;
-    const char* map_file = CACHE_BLOCK_MAP.c_str();
+    const char* map_file =
+        HasDir(METADATA_OTA_DIR) ? METADATA_BLOCK_MAP.c_str() : CACHE_BLOCK_MAP.c_str();
 
     if (argc == 2 && strcmp(argv[1], "--clear-bcb") == 0) {
         action = CLEAR_BCB;
